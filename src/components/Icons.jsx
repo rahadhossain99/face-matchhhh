@@ -89,6 +89,14 @@ export function ShieldPrivacyIcon({ className = 'w-4 h-4' }) {
   );
 }
 
+export function SparkleIcon({ className = 'w-4 h-4' }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3l2.2 6.2L20 11.5l-5.8 2.3L12 20l-2.2-6.2L4 11.5l5.8-2.3L12 3z" />
+    </svg>
+  );
+}
+
 export function HandUnderlineSvg({ className = 'w-40 h-3' }) {
   return (
     <svg className={className} viewBox="0 0 180 14" fill="none" preserveAspectRatio="none">

@@ -25,7 +25,7 @@ export default function PolaroidUploader({
   };
 
   return (
-    <div className="relative flex flex-col items-center">
+    <div className="relative flex flex-col items-center w-full">
       {/* Craft masking tape on top */}
       <div className="paper-tape w-24 h-6 -mb-3 z-20 rotate-[-2deg]" />
 
@@ -51,17 +51,18 @@ export default function PolaroidUploader({
               <img
                 src={photoSrc}
                 alt={label}
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+                decoding="async"
+                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
               />
-              {/* Scanning ink line animation */}
+              {/* Zero-lag GPU scanning ink beam */}
               {isScanning && (
-                <div className="absolute inset-0 bg-[#FFFEFA]/20 pointer-events-none">
-                  <div className="animate-scan-line absolute left-0 right-0 h-[3px] bg-[#1F4E79] shadow-[0_0_12px_rgba(31,78,121,0.65)]" />
+                <div className="absolute inset-0 bg-[#FFFEFA]/15 pointer-events-none overflow-hidden">
+                  <div className="animate-gpu-scan absolute inset-x-0 bg-gradient-to-b from-transparent via-[#1F4E79]/75 to-transparent" />
                 </div>
               )}
               {/* Hover change prompt */}
               {!isScanning && (
-                <div className="absolute inset-0 bg-[#22211E]/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="absolute inset-0 bg-[#22211E]/45 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-center justify-center">
                   <span className="px-3 py-1.5 bg-[#FFFEFA] text-[#22211E] text-xs font-semibold border border-[#E5DFD3] shadow-sm">
                     অন্য ছবি দিন
                   </span>
@@ -82,7 +83,7 @@ export default function PolaroidUploader({
         </div>
 
         {/* Polaroid Bottom Handwritten Caption Area */}
-        <div className="mt-3.5 min-h-[64px] flex flex-col justify-between">
+        <div className="mt-3.5 min-h-[70px] flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="font-serifBn text-sm font-semibold text-[#22211E]">
               ছবি {toBnNumber(slotNumber)}
@@ -103,7 +104,7 @@ export default function PolaroidUploader({
             )}
           </div>
 
-          {/* Detected Gender & Age Paper Chips */}
+          {/* Detected Age-Aware Identity, Age & Expression Chips */}
           {analysis?.found ? (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span
@@ -118,7 +119,7 @@ export default function PolaroidUploader({
                 ) : (
                   <FemaleBadgeIcon className="w-3.5 h-3.5" />
                 )}
-                {analysis.genderBn} ({toBnNumber(analysis.genderConfidence)}%)
+                {analysis.ageAwareLabel}
               </span>
 
               <span className="px-2 py-0.5 text-xs bg-[#F5F1E6] text-[#4E4941] border border-[#E2DACB]">
