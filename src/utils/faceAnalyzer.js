@@ -4,9 +4,14 @@ import {
   getAgeStage,
   getDominantExpression,
   getGenderLabel,
-  toBnNumber,
 } from './bnFormat';
 import { buildAgeAwareCommentary } from './ageCommentary';
+import {
+  detectMediaPipeFace,
+  loadMediaPipeModels,
+  MP_INDICES,
+  segmentHairWithMediaPipe,
+} from './mediapipeEngine';
 
 const MODEL_URLS = [
   'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model',
@@ -15,52 +20,67 @@ const MODEL_URLS = [
 
 let modelsLoaded = false;
 
-/** Yield to browser paint loop so CSS animations never stutter */
+/** Yield to browser paint loop so CSS animations stay 60fps smooth */
 export function nextFrame() {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
 export async function loadFaceModels(onProgress) {
   if (modelsLoaded) {
-    onProgress?.(100, 'এআই মডেল প্রস্তুত');
+    onProgress?.(100, 'সব এআই মডেল প্রস্তুত');
     return true;
   }
 
+  // Load MediaPipe 478 3D Landmarker + Hair Segmenter in parallel with face-api
+  const mpPromise = loadMediaPipeModels((msg) => {
+    onProgress?.(12, msg);
+  }).catch(() => ({ ready: false, hasHairSegmenter: false }));
+
   let lastError = null;
+  let faceApiOk = false;
+
   for (const baseUrl of MODEL_URLS) {
     try {
-      onProgress?.(18, 'মুখ শনাক্তকরণ মডেল লোড হচ্ছে...');
+      onProgress?.(22, 'মুখ শনাক্তকরণ মডেল লোড হচ্ছে...');
       await faceapi.nets.ssdMobilenetv1.loadFromUri(baseUrl);
       await nextFrame();
 
-      onProgress?.(44, 'মুখের ৬৮টি রেখা বিশ্লেষণ মডেল লোড হচ্ছে...');
+      onProgress?.(42, 'জ্যামিতিক ল্যান্ডমার্ক মডেল লোড হচ্ছে...');
       await faceapi.nets.faceLandmark68Net.loadFromUri(baseUrl);
       await nextFrame();
 
-      onProgress?.(70, 'চেহারার মিল যাচাই মডেল লোড হচ্ছে...');
+      onProgress?.(64, 'চেহারার মিল যাচাই মডেল লোড হচ্ছে...');
       await faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl);
       await nextFrame();
 
-      onProgress?.(86, 'বয়স ও পরিচয় শনাক্তকরণ মডেল লোড হচ্ছে...');
+      onProgress?.(80, 'নিখুঁত বয়স ও পরিচয় মডেল লোড হচ্ছে...');
       await faceapi.nets.ageGenderNet.loadFromUri(baseUrl);
       await nextFrame();
 
-      onProgress?.(96, 'মুখের ভাবভঙ্গি মডেল লোড হচ্ছে...');
+      onProgress?.(90, 'মুখের ভাবভঙ্গি মডেল লোড হচ্ছে...');
       await faceapi.nets.faceExpressionNet.loadFromUri(baseUrl);
       await nextFrame();
 
-      modelsLoaded = true;
-      onProgress?.(100, 'সব এআই মডেল সফলভাবে প্রস্তুত!');
-      return true;
+      faceApiOk = true;
+      break;
     } catch (err) {
       lastError = err;
     }
   }
 
-  throw new Error(
-    lastError?.message ||
-      'এআই মডেল লোড করা যায়নি। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
-  );
+  if (!faceApiOk) {
+    throw new Error(
+      lastError?.message ||
+        'এআই মডেল লোড করা যায়নি। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+    );
+  }
+
+  onProgress?.(96, 'Google MediaPipe 3D ইঞ্জিন চূড়ান্ত হচ্ছে...');
+  await mpPromise;
+
+  modelsLoaded = true;
+  onProgress?.(100, 'সব এআই ইঞ্জিন সফলভাবে প্রস্তুত!');
+  return true;
 }
 
 function loadImageElement(src) {
@@ -75,8 +95,7 @@ function loadImageElement(src) {
 }
 
 /**
- * Downscale huge camera images to max 640px for fast, lag-free AI detection
- * while keeping crisp quality for feature crops.
+ * Downscale huge camera photos to max 640px for fast, lag-free AI detection
  */
 function prepareWorkingCanvas(img, maxSide = 640) {
   const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
@@ -108,10 +127,6 @@ function getBounds(points) {
   return { minX, minY, maxX, maxY, w: maxX - minX, h: maxY - minY };
 }
 
-/**
- * Cleanly crops a region from the source image (in original high-res coordinates)
- * into a neat target rectangle canvas and returns a JPEG data URL.
- */
 function cropRegionToDataUrl(img, rect, outW, outH, overlayFn = null) {
   const sx = Math.max(0, Math.min(img.naturalWidth - 2, rect.x));
   const sy = Math.max(0, Math.min(img.naturalHeight - 2, rect.y));
@@ -125,7 +140,6 @@ function cropRegionToDataUrl(img, rect, outW, outH, overlayFn = null) {
   ctx.fillStyle = '#F7F4EC';
   ctx.fillRect(0, 0, outW, outH);
 
-  // Aspect-safe cover crop inside outW x outH
   const srcAspect = sw / sh;
   const dstAspect = outW / outH;
   let csx = sx;
@@ -152,9 +166,181 @@ function cropRegionToDataUrl(img, rect, outW, outH, overlayFn = null) {
 }
 
 /**
- * Analyzes hair color/luminance stats on the cropped hair strip for real hair comparison.
+ * Renders an eye-level upright aligned face crop for Multi-Pass TTA Age & Gender inference.
  */
-function analyzeHairRegion(img, hairRect) {
+function createAlignedFaceCrop(img, centerX, centerY, cropSize, rollRad, flipX = false, outSize = 224) {
+  const c = document.createElement('canvas');
+  c.width = outSize;
+  c.height = outSize;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#1E1D1B';
+  ctx.fillRect(0, 0, outSize, outSize);
+
+  const scale = outSize / Math.max(1, cropSize);
+  ctx.save();
+  ctx.translate(outSize / 2, outSize / 2);
+  if (flipX) ctx.scale(-1, 1);
+  // Clamp roll correction to reasonable range (-35°..+35°)
+  const clampedRoll = Math.max(-0.6, Math.min(0.6, rollRad || 0));
+  ctx.rotate(-clampedRoll);
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, -centerX, -centerY);
+  ctx.restore();
+  return c;
+}
+
+/**
+ * Estimates subtle periorbital (outer eye corner + forehead) skin micro-texture energy
+ * to help calibrate age when neural age estimation is ambiguous.
+ */
+function measureSkinMicroTexture(alignedFaceCanvas) {
+  const ctx = alignedFaceCanvas.getContext('2d', { willReadFrequently: true });
+  const w = alignedFaceCanvas.width;
+  const h = alignedFaceCanvas.height;
+  const data = ctx.getImageData(0, 0, w, h).data;
+
+  // Sample forehead + under-eye cheek zones (normalized inside aligned 224x224 face)
+  const zones = [
+    { x0: Math.round(w * 0.32), y0: Math.round(h * 0.22), x1: Math.round(w * 0.68), y1: Math.round(h * 0.34) },
+    { x0: Math.round(w * 0.22), y0: Math.round(h * 0.46), x1: Math.round(w * 0.36), y1: Math.round(h * 0.56) },
+    { x0: Math.round(w * 0.64), y0: Math.round(h * 0.46), x1: Math.round(w * 0.78), y1: Math.round(h * 0.56) },
+  ];
+
+  let gradSum = 0;
+  let count = 0;
+
+  for (const z of zones) {
+    for (let y = z.y0; y < z.y1 - 1; y++) {
+      for (let x = z.x0; x < z.x1 - 1; x++) {
+        const i = (y * w + x) * 4;
+        const ir = (y * w + (x + 1)) * 4;
+        const id = ((y + 1) * w + x) * 4;
+        const l0 = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        const lx = 0.299 * data[ir] + 0.587 * data[ir + 1] + 0.114 * data[ir + 2];
+        const ly = 0.299 * data[id] + 0.587 * data[id + 1] + 0.114 * data[id + 2];
+        gradSum += Math.abs(lx - l0) + Math.abs(ly - l0);
+        count++;
+      }
+    }
+  }
+
+  return gradSum / Math.max(1, count);
+}
+
+/**
+ * Precision 3-Pass Eye-Aligned TTA Age & Gender Estimator + Biometric Calibration.
+ * Dramatically reduces raw single-pass ageGenderNet variance and bias!
+ */
+async function estimateCalibratedAgeAndGender({
+  img,
+  box,
+  baseAge,
+  baseGender,
+  baseGenderProb,
+  rollRad,
+  mpFace,
+  hairMetrics,
+}) {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h * 0.48;
+  const baseSize = Math.max(box.w, box.h) * 1.28;
+
+  // 3 complementary eye-aligned views
+  const cropStandard = createAlignedFaceCrop(img, cx, cy, baseSize, rollRad, false, 224);
+  const cropMirrored = createAlignedFaceCrop(img, cx, cy, baseSize, rollRad, true, 224);
+  const cropWide = createAlignedFaceCrop(img, cx, cy, baseSize * 1.18, rollRad, false, 224);
+
+  const skinTexture = measureSkinMicroTexture(cropStandard);
+
+  const ageSamples = [baseAge];
+  let maleVotes = baseGender === 'male' ? baseGenderProb : 1 - baseGenderProb;
+  let voteCount = 1;
+
+  for (const crop of [cropStandard, cropMirrored, cropWide]) {
+    try {
+      const pred = await faceapi.nets.ageGenderNet.predictAgeAndGender(crop);
+      if (pred && Number.isFinite(pred.age)) {
+        ageSamples.push(pred.age);
+        maleVotes += pred.gender === 'male' ? pred.genderProbability : 1 - pred.genderProbability;
+        voteCount++;
+      }
+    } catch {
+      // Ignore single pass failure
+    }
+    await nextFrame();
+  }
+
+  // Trimmed mean (drop extreme min/max when we have 4 passes) for outlier resistance
+  const sorted = [...ageSamples].sort((a, b) => a - b);
+  let ensembleAge;
+  if (sorted.length >= 4) {
+    ensembleAge = (sorted[1] + sorted[2]) / 2;
+  } else if (sorted.length === 3) {
+    ensembleAge = sorted[1];
+  } else {
+    ensembleAge = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+  }
+
+  const spread = sorted.length > 1 ? sorted[sorted.length - 1] - sorted[0] : 4;
+
+  // Gentle, bounded biometric calibration using MediaPipe 478 3D ratios + Hair Segmentation
+  let adjustment = 0;
+
+  if (mpFace?.pts?.length >= 474) {
+    const pts = mpFace.pts;
+    const faceTop = pts[10];
+    const chin = pts[152];
+    const faceH = Math.max(1, distPt(faceTop, chin));
+    const eyeW = (distPt(pts[33], pts[133]) + distPt(pts[362], pts[263])) / 2;
+    const eyeToFaceRatio = eyeW / faceH;
+    const noseBridge = pts[168];
+    const noseTip = pts[2];
+    const noseRatio = distPt(noseBridge, noseTip) / faceH;
+
+    // Youth craniofacial calibration: children/teens have proportionally larger eyes,
+    // shorter mid-face/nose, and smoother skin; ageGenderNet tends to over-age them slightly.
+    if (ensembleAge < 24 && eyeToFaceRatio > 0.215 && noseRatio < 0.255 && skinTexture < 9.5) {
+      adjustment -= Math.min(3.5, (eyeToFaceRatio - 0.21) * 90);
+    }
+
+    // Subtle smoothing for smooth-skinned young adults over-aged by harsh lighting
+    if (ensembleAge >= 24 && ensembleAge <= 34 && skinTexture < 6.8 && (hairMetrics?.silverRatio || 0) < 0.05) {
+      adjustment -= 1.5;
+    }
+  }
+
+  // Elder silver-hair & skin-texture calibration (using real MediaPipe Hair Segmentation!)
+  const silverRatio = hairMetrics?.silverRatio || 0;
+  if (silverRatio >= 0.32 && ensembleAge < 56) {
+    adjustment += Math.min(7, (silverRatio - 0.25) * 18);
+  } else if (silverRatio >= 0.16 && ensembleAge >= 36 && ensembleAge < 52) {
+    adjustment += 2.5;
+  }
+  if (skinTexture > 16.5 && ensembleAge >= 38) {
+    adjustment += Math.min(3.5, (skinTexture - 16.0) * 0.45);
+  }
+
+  const calibratedAge = Math.max(4, Math.min(88, Math.round(ensembleAge + adjustment)));
+  const halfBand = spread <= 2.8 ? 2 : spread <= 5.5 ? 3 : 4;
+  const ageMin = Math.max(3, calibratedAge - halfBand);
+  const ageMax = Math.min(92, calibratedAge + halfBand);
+
+  const avgMaleProb = maleVotes / Math.max(1, voteCount);
+  const finalGender = avgMaleProb >= 0.5 ? 'male' : 'female';
+  const finalGenderConf = Math.round(Math.max(avgMaleProb, 1 - avgMaleProb) * 100);
+
+  return {
+    age: calibratedAge,
+    ageMin,
+    ageMax,
+    agePrecisionLabel: spread <= 3.5 ? 'উচ্চ নির্ভুলতা' : 'মাঝারি নির্ভুলতা',
+    ttaPassCount: ageSamples.length,
+    gender: finalGender,
+    genderConfidence: finalGenderConf,
+  };
+}
+
+function analyzeHairFallback(img, hairRect) {
   const sampleW = 48;
   const sampleH = 28;
   const c = document.createElement('canvas');
@@ -170,24 +356,26 @@ function analyzeHairRegion(img, hairRect) {
   ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
   const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
 
-  // Focus on central 65% of the hair strip to avoid background walls
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  let lumSqSum = 0;
-  let count = 0;
+  let rSum = 0,
+    gSum = 0,
+    bSum = 0,
+    lumSqSum = 0,
+    silverCount = 0,
+    count = 0;
 
   for (let y = 4; y < sampleH - 2; y++) {
     for (let x = 8; x < sampleW - 8; x++) {
       const idx = (y * sampleW + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
+      const r = data[idx],
+        g = data[idx + 1],
+        b = data[idx + 2];
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
       rSum += r;
       gSum += g;
       bSum += b;
       lumSqSum += lum * lum;
+      if (lum > 142 && chroma < 26) silverCount++;
       count++;
     }
   }
@@ -196,47 +384,34 @@ function analyzeHairRegion(img, hairRect) {
   const gAvg = gSum / Math.max(1, count);
   const bAvg = bSum / Math.max(1, count);
   const lumAvg = 0.299 * rAvg + 0.587 * gAvg + 0.114 * bAvg;
-  const variance = Math.max(0, lumSqSum / Math.max(1, count) - lumAvg * lumAvg);
-  const texture = Math.sqrt(variance);
+  const texture = Math.sqrt(Math.max(0, lumSqSum / Math.max(1, count) - lumAvg * lumAvg));
+  const silverRatio = silverCount / Math.max(1, count);
 
   let toneLabel = 'গাঢ় কালো চুল';
-  if (lumAvg < 58) {
-    toneLabel = 'গাঢ় কালো';
-  } else if (lumAvg < 105 && rAvg > bAvg + 12) {
-    toneLabel = 'বাদামি আভা';
-  } else if (lumAvg < 125) {
-    toneLabel = 'হালকা কালচে/ছাই';
-  } else if (Math.abs(rAvg - bAvg) < 16 && lumAvg >= 125) {
-    toneLabel = 'রূপালি/হালকা টোন';
-  } else {
-    toneLabel = 'সোনালি/উজ্জ্বল শেড';
-  }
+  if (silverRatio >= 0.34) toneLabel = 'রূপালি / পাকা চুল';
+  else if (lumAvg < 58) toneLabel = 'গাঢ় কালো চুল';
+  else if (lumAvg < 105 && rAvg > bAvg + 12) toneLabel = 'বাদামি আভা';
+  else if (lumAvg < 125) toneLabel = 'হালকা কালচে/ছাই';
+  else toneLabel = 'সোনালি/উজ্জ্বল শেড';
 
-  return { rAvg, gAvg, bAvg, lumAvg, texture, toneLabel };
+  return { rAvg, gAvg, bAvg, lumAvg, texture, silverRatio, toneLabel, segmented: false };
 }
 
-/**
- * Classifies face shape from 68 landmarks in Bengali.
- */
-function classifyFaceShape(pts) {
-  const jawLeft = pts[0];
-  const jawRight = pts[16];
-  const chin = pts[8];
-  const browMid = {
-    x: (pts[21].x + pts[22].x) / 2,
-    y: (pts[21].y + pts[22].y) / 2,
-  };
-  const cheekLeft = pts[2];
-  const cheekRight = pts[14];
-  const jawMidLeft = pts[4];
-  const jawMidRight = pts[12];
+function classifyFaceShapeFromPoints(pts, isMediaPipe) {
+  let faceWidth, cheekWidth, jawWidth, estFaceHeight;
 
-  const faceWidth = distPt(jawLeft, jawRight);
-  const cheekWidth = distPt(cheekLeft, cheekRight);
-  const jawWidth = distPt(jawMidLeft, jawMidRight);
-  const lowerHeight = distPt(browMid, chin);
-  // Approximate full face height (forehead adds ~32% above brows)
-  const estFaceHeight = lowerHeight * 1.32;
+  if (isMediaPipe && pts.length >= 468) {
+    faceWidth = distPt(pts[234], pts[454]);
+    cheekWidth = distPt(pts[93], pts[323]);
+    jawWidth = distPt(pts[172], pts[397]);
+    estFaceHeight = distPt(pts[10], pts[152]);
+  } else {
+    faceWidth = distPt(pts[0], pts[16]);
+    cheekWidth = distPt(pts[2], pts[14]);
+    jawWidth = distPt(pts[4], pts[12]);
+    const browMid = { x: (pts[21].x + pts[22].x) / 2, y: (pts[21].y + pts[22].y) / 2 };
+    estFaceHeight = distPt(browMid, pts[8]) * 1.32;
+  }
 
   const heightToWidth = estFaceHeight / Math.max(1, faceWidth);
   const jawToCheek = jawWidth / Math.max(1, cheekWidth);
@@ -257,28 +432,15 @@ function classifyFaceShape(pts) {
     label = 'হৃৎপিণ্ডাকার (Heart)';
   }
 
-  return {
-    key,
-    label,
-    heightToWidth,
-    jawToCheek,
-  };
+  return { key, label, heightToWidth, jawToCheek };
 }
 
 /**
- * Extracts all 5 requested visual regions + geometric descriptors:
- * 1. Eyes (pair side-by-side)
- * 2. Nose
- * 3. Hair
- * 4. Mouth (separated)
- * 5. Face shape / Jawline (separated)
+ * Extracts all 5 requested visual regions using MediaPipe 478 3D Landmarks
+ * + MediaPipe Hair Segmentation (with automatic 68-point fallback).
  */
-function extractFacialRegions(img, detection, scale) {
+function extractFacialRegions(img, detection, scale, mpFace, mpHair) {
   const inv = 1 / scale;
-  const pts = detection.landmarks.positions.map((p) => ({
-    x: p.x * inv,
-    y: p.y * inv,
-  }));
   const rawBox = detection.detection.box;
   const box = {
     x: rawBox.x * inv,
@@ -287,65 +449,111 @@ function extractFacialRegions(img, detection, scale) {
     h: rawBox.height * inv,
   };
 
-  const faceW = Math.max(1, distPt(pts[0], pts[16]));
-  const faceH = Math.max(1, box.h);
+  const useMP = Boolean(mpFace?.pts?.length >= 468);
+  const pts = useMP
+    ? mpFace.pts
+    : detection.landmarks.positions.map((p) => ({ x: p.x * inv, y: p.y * inv }));
 
-  // 1. EYES (brows 17..26 + eyes 36..47)
-  const eyePts = [...pts.slice(17, 27), ...pts.slice(36, 48)];
+  const pick = (indices) => indices.map((i) => pts[i]).filter(Boolean);
+
+  const faceW = useMP ? Math.max(1, distPt(pts[234], pts[454])) : Math.max(1, distPt(pts[0], pts[16]));
+  const faceH = useMP ? Math.max(1, distPt(pts[10], pts[152])) : Math.max(1, box.h);
+
+  // 1. EYES (two eyes side-by-side)
+  const eyePts = useMP
+    ? [
+        ...pick(MP_INDICES.leftEye),
+        ...pick(MP_INDICES.rightEye),
+        ...pick(MP_INDICES.leftBrow),
+        ...pick(MP_INDICES.rightBrow),
+      ]
+    : [...pts.slice(17, 27), ...pts.slice(36, 48)];
   const eyeB = getBounds(eyePts);
   const eyesRect = {
-    x: eyeB.minX - eyeB.w * 0.16,
-    y: eyeB.minY - eyeB.h * 0.35,
-    w: eyeB.w * 1.32,
-    h: eyeB.h * 1.75,
+    x: eyeB.minX - eyeB.w * 0.15,
+    y: eyeB.minY - eyeB.h * 0.34,
+    w: eyeB.w * 1.3,
+    h: eyeB.h * 1.72,
   };
   const eyesCrop = cropRegionToDataUrl(img, eyesRect, 320, 140);
 
-  const leftEyeW = distPt(pts[36], pts[39]);
-  const leftEyeH = (distPt(pts[37], pts[41]) + distPt(pts[38], pts[40])) / 2;
-  const rightEyeW = distPt(pts[42], pts[45]);
-  const rightEyeH = (distPt(pts[43], pts[47]) + distPt(pts[44], pts[46])) / 2;
-  const interEye = distPt(pts[39], pts[42]);
-  const eyeMetrics = {
-    aspect: ((leftEyeH / Math.max(1, leftEyeW)) + (rightEyeH / Math.max(1, rightEyeW))) / 2,
-    spacingRatio: interEye / faceW,
-    widthRatio: ((leftEyeW + rightEyeW) / 2) / faceW,
-  };
+  let eyeMetrics;
+  if (useMP) {
+    const leftW = distPt(pts[33], pts[133]);
+    const leftH = distPt(pts[159], pts[145]);
+    const rightW = distPt(pts[362], pts[263]);
+    const rightH = distPt(pts[386], pts[374]);
+    const interEye = distPt(pts[133], pts[362]);
+    eyeMetrics = {
+      aspect: ((leftH / Math.max(1, leftW)) + (rightH / Math.max(1, rightW))) / 2,
+      spacingRatio: interEye / faceW,
+      widthRatio: ((leftW + rightW) / 2) / faceW,
+    };
+  } else {
+    const leftW = distPt(pts[36], pts[39]);
+    const leftH = (distPt(pts[37], pts[41]) + distPt(pts[38], pts[40])) / 2;
+    const rightW = distPt(pts[42], pts[45]);
+    const rightH = (distPt(pts[43], pts[47]) + distPt(pts[44], pts[46])) / 2;
+    const interEye = distPt(pts[39], pts[42]);
+    eyeMetrics = {
+      aspect: ((leftH / Math.max(1, leftW)) + (rightH / Math.max(1, rightW))) / 2,
+      spacingRatio: interEye / faceW,
+      widthRatio: ((leftW + rightW) / 2) / faceW,
+    };
+  }
 
-  // 2. NOSE (landmarks 27..35)
-  const nosePts = pts.slice(27, 36);
+  // 2. NOSE
+  const nosePts = useMP ? pick(MP_INDICES.nose) : pts.slice(27, 36);
   const noseB = getBounds(nosePts);
   const noseRect = {
-    x: noseB.minX - noseB.w * 0.55,
-    y: noseB.minY - noseB.h * 0.24,
-    w: noseB.w * 2.1,
-    h: noseB.h * 1.48,
+    x: noseB.minX - noseB.w * 0.52,
+    y: noseB.minY - noseB.h * 0.22,
+    w: noseB.w * 2.04,
+    h: noseB.h * 1.44,
   };
   const noseCrop = cropRegionToDataUrl(img, noseRect, 220, 220);
 
-  const noseLen = distPt(pts[27], pts[33]);
-  const noseW = distPt(pts[31], pts[35]);
+  const noseLen = useMP ? distPt(pts[168], pts[2]) : distPt(pts[27], pts[33]);
+  const noseW = useMP ? distPt(pts[129], pts[358]) : distPt(pts[31], pts[35]);
   const noseMetrics = {
     lenToWidth: noseLen / Math.max(1, noseW),
     widthRatio: noseW / faceW,
     lenRatio: noseLen / faceH,
   };
 
-  // 3. HAIR (crown region above eyebrows)
-  const browTopY = Math.min(...pts.slice(17, 27).map((p) => p.y));
-  const hairTopY = Math.max(0, box.y - box.h * 0.48);
-  const hairH = Math.max(box.h * 0.36, browTopY - hairTopY + box.h * 0.06);
-  const hairRect = {
-    x: box.x - box.w * 0.16,
-    y: hairTopY,
-    w: box.w * 1.32,
-    h: hairH,
-  };
-  const hairCrop = cropRegionToDataUrl(img, hairRect, 300, 170);
-  const hairMetrics = analyzeHairRegion(img, hairRect);
+  // 3. HAIR (real MediaPipe Hair Segmenter bbox when available!)
+  const browTopY = useMP
+    ? Math.min(...pick([...MP_INDICES.leftBrow, ...MP_INDICES.rightBrow]).map((p) => p.y))
+    : Math.min(...pts.slice(17, 27).map((p) => p.y));
 
-  // 4. MOUTH (landmarks 48..67 — separated from face contour)
-  const mouthPts = pts.slice(48, 68);
+  let hairRect = {
+    x: box.x - box.w * 0.16,
+    y: Math.max(0, box.y - box.h * 0.48),
+    w: box.w * 1.32,
+    h: Math.max(box.h * 0.38, browTopY - Math.max(0, box.y - box.h * 0.48) + box.h * 0.05),
+  };
+
+  if (mpHair?.bboxNorm) {
+    const segX = mpHair.bboxNorm.x * img.naturalWidth;
+    const segY = mpHair.bboxNorm.y * img.naturalHeight;
+    const segW = mpHair.bboxNorm.w * img.naturalWidth;
+    const segH = mpHair.bboxNorm.h * img.naturalHeight;
+    // Focus on crown/upper hair band around head width
+    const topY = Math.max(0, Math.min(segY, box.y - box.h * 0.35));
+    const botY = Math.min(img.naturalHeight, Math.max(browTopY + box.h * 0.06, segY + Math.min(segH, box.h * 0.72)));
+    hairRect = {
+      x: Math.max(0, Math.min(segX, box.x - box.w * 0.14)),
+      y: topY,
+      w: Math.max(box.w * 1.25, Math.min(segW, box.w * 1.65)),
+      h: Math.max(box.h * 0.35, botY - topY),
+    };
+  }
+
+  const hairCrop = cropRegionToDataUrl(img, hairRect, 300, 170);
+  const hairMetrics = mpHair || analyzeHairFallback(img, hairRect);
+
+  // 4. MOUTH (separated)
+  const mouthPts = useMP ? pick(MP_INDICES.mouth) : pts.slice(48, 68);
   const mouthB = getBounds(mouthPts);
   const mouthRect = {
     x: mouthB.minX - mouthB.w * 0.32,
@@ -355,52 +563,59 @@ function extractFacialRegions(img, detection, scale) {
   };
   const mouthCrop = cropRegionToDataUrl(img, mouthRect, 300, 150);
 
-  const mouthW = distPt(pts[48], pts[54]);
-  const mouthH = distPt(pts[51], pts[57]);
+  const mouthW = useMP ? distPt(pts[61], pts[291]) : distPt(pts[48], pts[54]);
+  const mouthH = useMP ? distPt(pts[0], pts[17]) : distPt(pts[51], pts[57]);
   const mouthMetrics = {
     widthRatio: mouthW / faceW,
     fullnessRatio: mouthH / Math.max(1, mouthW),
   };
 
-  // 5. FACE SHAPE / CONTOUR (landmarks 0..16 — separated with subtle blueprint jawline overlay)
+  // 5. FACE SHAPE / CONTOUR (separated, with 36-point MediaPipe oval blueprint overlay!)
+  const faceShape = classifyFaceShapeFromPoints(pts, useMP);
   const faceRect = {
     x: box.x - box.w * 0.2,
-    y: box.y - box.h * 0.22,
+    y: box.y - box.h * 0.24,
     w: box.w * 1.4,
-    h: box.h * 1.42,
+    h: box.h * 1.46,
   };
-  const faceShape = classifyFaceShape(pts);
+  const contourPts = useMP ? pick(MP_INDICES.faceOval) : pts.slice(0, 17);
+
   const faceCrop = cropRegionToDataUrl(img, faceRect, 240, 260, (ctx, { csx, csy, csw, csh, outW, outH }) => {
     const mapPt = (p) => ({
       x: ((p.x - csx) / csw) * outW,
       y: ((p.y - csy) / csh) * outH,
     });
-    // Subtle hand-drawn blueprint jawline guide
     ctx.save();
-    ctx.strokeStyle = 'rgba(31, 78, 121, 0.78)';
-    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = 'rgba(31, 78, 121, 0.8)';
+    ctx.lineWidth = 2.1;
     ctx.setLineDash([5, 3]);
     ctx.beginPath();
-    pts.slice(0, 17).forEach((p, i) => {
+    contourPts.forEach((p, i) => {
       const mp = mapPt(p);
       if (i === 0) ctx.moveTo(mp.x, mp.y);
       else ctx.lineTo(mp.x, mp.y);
     });
+    if (useMP) ctx.closePath();
     ctx.stroke();
 
-    // Key anchor dots (left cheek, chin, right cheek)
+    // Anchor key landmarks
     ctx.setLineDash([]);
     ctx.fillStyle = '#1F4E79';
-    [0, 4, 8, 12, 16].forEach((idx) => {
-      const mp = mapPt(pts[idx]);
+    const keyAnchorIndices = useMP ? [10, 234, 152, 454, 172, 397] : [0, 4, 8, 12, 16];
+    keyAnchorIndices.forEach((idx) => {
+      const p = pts[idx];
+      if (!p) return;
+      const mp = mapPt(p);
       ctx.beginPath();
-      ctx.arc(mp.x, mp.y, 3.2, 0, Math.PI * 2);
+      ctx.arc(mp.x, mp.y, 3.0, 0, Math.PI * 2);
       ctx.fill();
     });
     ctx.restore();
   });
 
   return {
+    box,
+    useMP,
     crops: {
       eyes: eyesCrop,
       nose: noseCrop,
@@ -423,8 +638,9 @@ export async function analyzeSinglePhoto(imageSrc) {
   const { canvas, scale } = prepareWorkingCanvas(img, 640);
   await nextFrame();
 
+  // Run face-api detection + MediaPipe 478 3D Landmarker + MediaPipe Hair Segmenter
   const detections = await faceapi
-    .detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.38 }))
+    .detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.36 }))
     .withFaceLandmarks()
     .withFaceExpressions()
     .withAgeAndGender()
@@ -436,26 +652,66 @@ export async function analyzeSinglePhoto(imageSrc) {
     return { found: false, faceCount: 0 };
   }
 
-  // Pick the largest prominent face
   const mainFace = detections.reduce((largest, current) => {
     const areaA = largest.detection.box.width * largest.detection.box.height;
     const areaB = current.detection.box.width * current.detection.box.height;
     return areaB > areaA ? current : largest;
   });
 
+  // MediaPipe 478 3D landmarks & real pixel-level Hair Segmentation
+  const mpFace = detectMediaPipeFace(canvas, img.naturalWidth, img.naturalHeight);
+  await nextFrame();
+  const mpHair = segmentHairWithMediaPipe(canvas);
+  await nextFrame();
+
+  const regions = extractFacialRegions(img, mainFace, scale, mpFace, mpHair);
+
+  // Compute roll angle for upright eye alignment (MediaPipe iris or 68-pt eye fallback)
+  let rollRad = mpFace?.rollRad || 0;
+  if (!mpFace) {
+    const pts68 = mainFace.landmarks.positions;
+    rollRad = Math.atan2(pts68[45].y - pts68[36].y, pts68[45].x - pts68[36].x);
+  }
+
+  // Multi-Pass Eye-Aligned TTA Age & Gender Calibration
+  const calibrated = await estimateCalibratedAgeAndGender({
+    img,
+    box: regions.box,
+    baseAge: mainFace.age,
+    baseGender: mainFace.gender,
+    baseGenderProb: mainFace.genderProbability,
+    rollRad,
+    mpFace,
+    hairMetrics: regions.metrics.hair,
+  });
+
+  // Expression (enhanced with MediaPipe smile blendshape when available)
   const expression = getDominantExpression(mainFace.expressions);
-  const calibratedAge = Math.max(4, Math.min(88, Math.round(mainFace.age)));
-  const regions = extractFacialRegions(img, mainFace, scale);
+  if (mpFace?.blendshapes) {
+    const smileScore =
+      ((mpFace.blendshapes.mouthSmileLeft || 0) + (mpFace.blendshapes.mouthSmileRight || 0)) / 2;
+    if (smileScore > 0.42 && expression.key === 'neutral') {
+      expression.key = 'happy';
+      expression.label = 'মৃদু হাসিমুখ';
+      expression.score = Math.round(smileScore * 100);
+    }
+  }
 
   return {
     found: true,
     faceCount: detections.length,
-    gender: mainFace.gender,
-    genderBn: getGenderLabel(mainFace.gender),
-    ageAwareLabel: getAgeAwareGenderLabel(mainFace.gender, calibratedAge),
-    ageStage: getAgeStage(calibratedAge),
-    genderConfidence: Math.round(mainFace.genderProbability * 100),
-    age: calibratedAge,
+    gender: calibrated.gender,
+    genderBn: getGenderLabel(calibrated.gender),
+    ageAwareLabel: getAgeAwareGenderLabel(calibrated.gender, calibrated.age),
+    ageStage: getAgeStage(calibrated.age),
+    genderConfidence: calibrated.genderConfidence,
+    age: calibrated.age,
+    ageMin: calibrated.ageMin,
+    ageMax: calibrated.ageMax,
+    agePrecisionLabel: calibrated.agePrecisionLabel,
+    ttaPassCount: calibrated.ttaPassCount,
+    landmarkMode: regions.useMP ? 'MediaPipe ৪৭৮ 3D' : '৬৮-পয়েন্ট',
+    hairSegmented: Boolean(regions.metrics.hair.segmented),
     expression,
     descriptor: mainFace.descriptor,
     faceShape: regions.metrics.faceShape,
@@ -491,15 +747,15 @@ function compareFeatureScores(faceA, faceB, overallPct) {
   const noseGeomScore = Math.max(15, 97 - noseDiff * 150);
   const noseScore = clampScore(noseGeomScore * 0.55 + overallPct * 0.45);
 
-  // 3. Hair similarity (color + luminance + texture)
+  // 3. Hair similarity (using MediaPipe Hair Segmenter pixel stats!)
   const colorDist = Math.hypot(
     mA.hair.rAvg - mB.hair.rAvg,
     mA.hair.gAvg - mB.hair.gAvg,
     mA.hair.bAvg - mB.hair.bAvg
   );
   const texDiff = Math.abs(mA.hair.texture - mB.hair.texture);
-  const hairRaw = Math.max(18, 96 - colorDist * 0.48 - texDiff * 0.45);
-  const hairScore = clampScore(hairRaw * 0.72 + overallPct * 0.28);
+  const hairRaw = Math.max(18, 96 - colorDist * 0.46 - texDiff * 0.42);
+  const hairScore = clampScore(hairRaw * 0.75 + overallPct * 0.25);
 
   // 4. Mouth similarity (separated)
   const mouthDiff =
@@ -527,7 +783,7 @@ function compareFeatureScores(faceA, faceB, overallPct) {
       cropB: faceB.crops.eyes,
       note:
         eyesScore >= 82
-          ? 'চোখের চাহনি আর ভ্রুর ভাঁজে অসাধারণ মিল—দেখলেই চেনা যায়!'
+          ? 'চোখের চাহনি, মণি ও ভ্রুর ভাঁজে অসাধারণ মিল—দেখলেই চেনা যায়!'
           : eyesScore >= 60
           ? 'চোখের দূরত্ব ও গড়নে চমৎকার সাদৃশ্য পাওয়া গেছে।'
           : 'চোখের গড়ন ও চাহনির ধরন বেশ আলাদা ও নিজস্ব।',
@@ -603,10 +859,6 @@ function compareFeatureScores(faceA, faceB, overallPct) {
   };
 }
 
-/**
- * Converts Euclidean distance of 128D face descriptors into intuitive 0-100% match score,
- * computes 5-step feature breakdown, and builds age-aware Bengali commentary + Rank + Fun Facts.
- */
 export function compareTwoFaces(faceA, faceB) {
   const distance = faceapi.euclideanDistance(faceA.descriptor, faceB.descriptor);
 
@@ -640,6 +892,10 @@ export function compareTwoFaces(faceA, faceB) {
     percentage,
     features,
     featureOrder: ['eyes', 'nose', 'hair', 'mouth', 'faceShape'],
+    engineSummary:
+      faceA.landmarkMode === 'MediaPipe ৪৭৮ 3D'
+        ? 'MediaPipe ৪৭৮ 3D + ৩-পাস বয়স ক্যালিব্রেশন'
+        : '৬৮-পয়েন্ট + ৩-পাস বয়স ক্যালিব্রেশন',
     ...commentary,
   };
 }

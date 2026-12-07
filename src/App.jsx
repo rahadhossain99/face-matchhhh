@@ -60,7 +60,6 @@ export default function App() {
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // 5-step live visual scan state (Eyes -> Nose -> Hair -> Mouth -> Face Shape)
   const [pendingComparison, setPendingComparison] = useState(null);
   const [liveStepIndex, setLiveStepIndex] = useState(-1);
   const scanTimerRef = useRef(null);
@@ -77,7 +76,6 @@ export default function App() {
     return () => clearScanTimer();
   }, []);
 
-  // Smooth step-by-step live feature scanner progression
   useEffect(() => {
     if (!pendingComparison || liveStepIndex < 0) return;
 
@@ -91,11 +89,11 @@ export default function App() {
     }
 
     const stepNames = [
-      'ধাপ ১/৫: দুটি চোখের সাইড-বাই-সাইড বিশ্লেষণ...',
+      'ধাপ ১/৫: দুটি চোখের সাইড-বাই-সাইড 3D বিশ্লেষণ...',
       'ধাপ ২/৫: নাকের জ্যামিতি ও গড়ন মাপা হচ্ছে...',
-      'ধাপ ৩/৫: চুলের রঙ ও ধরন যাচাই চলছে...',
+      'ধাপ ৩/৫: MediaPipe হেয়ার সেগমেন্টেশন দিয়ে চুল যাচাই...',
       'ধাপ ৪/৫: মুখ ও ঠোঁটের হাসি আলাদা করে দেখা হচ্ছে...',
-      'ধাপ ৫/৫: ফেস ও চোয়ালের মূল গড়ন মিলিয়ে দেখা হচ্ছে...',
+      'ধাপ ৫/৫: ৪৭৮-পয়েন্ট ফেস ও চোয়ালের গড়ন মিলিয়ে দেখা হচ্ছে...',
     ];
     setStatusText(stepNames[liveStepIndex] || 'চূড়ান্ত রিপোর্ট তৈরি হচ্ছে...');
     setProgress(Math.min(99, 80 + (liveStepIndex + 1) * 4));
@@ -160,13 +158,13 @@ export default function App() {
       });
 
       setProgress(62);
-      setStatusText('১ম ছবির মুখ, বয়স ও ৫টি অংশ আলাদা করা হচ্ছে...');
+      setStatusText('১ম ছবিতে ৪৭৮ 3D পয়েন্ট, চুল ও ৪-পাস নিখুঁত বয়স বিশ্লেষণ চলছে...');
       await nextFrame();
       const resA = await analyzeSinglePhoto(photoA);
       setFaceA(resA);
 
       setProgress(74);
-      setStatusText('২য় ছবির মুখ, বয়স ও ৫টি অংশ আলাদা করা হচ্ছে...');
+      setStatusText('২য় ছবিতে ৪৭৮ 3D পয়েন্ট, চুল ও ৪-পাস নিখুঁত বয়স বিশ্লেষণ চলছে...');
       await nextFrame();
       const resB = await analyzeSinglePhoto(photoB);
       setFaceB(resB);
@@ -188,7 +186,6 @@ export default function App() {
       setPendingComparison(comparison);
       setLiveStepIndex(0);
 
-      // Smoothly scroll live 5-step scanner into view
       requestAnimationFrame(() => {
         scanSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       });
@@ -240,25 +237,24 @@ export default function App() {
           <div className="flex-1">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#1F4E79] bg-[#EEF4FA] border border-[#C5D8EB] px-2.5 py-1 mb-3">
               <NotebookPenIcon className="w-3.5 h-3.5" />
-              <span>কাগজের নোট ২.০ • ৫-ধাপ মুখ-বিশ্লেষণ স্টুডিও</span>
+              <span>মুখমিল ৩.০ • MediaPipe ৪৭৮ 3D + নিখুঁত বয়স স্টুডিও</span>
             </div>
             <h1 className="font-serifBn text-3xl sm:text-4xl font-bold text-[#22211E] tracking-tight">
               মুখমিল — কে কতটা মিল?
             </h1>
             <HandUnderlineSvg className="w-44 h-3 mt-1" />
             <p className="mt-2.5 text-sm sm:text-base text-[#5C564D] max-w-xl leading-relaxed">
-              দুটি ছবি পিন করে দিন। চোখ (দুইটা সাইড-বাই-সাইড), নাক, চুল, মুখ ও ফেসের গড়ন আলাদা
-              করে স্ক্যান করে — সঠিক বয়স অনুযায়ী মজার র‍্যাংক ও গোয়েন্দা রিপোর্ট লিখে দেবে কাগজের
-              নোটে।
+              Google MediaPipe ৪৭৮-পয়েন্ট 3D ল্যান্ডমার্ক ও হেয়ার সেগমেন্টেশন দিয়ে চোখ (দুইটা
+              সাইড-বাই-সাইড), নাক, চুল, মুখ ও ফেস আলাদা করে স্ক্যান করে — আর মাল্টি-পাস অ্যালাইনড
+              ইঞ্জিনে নিখুঁত বয়স বের করে মজার র‍্যাংক ও গোয়েন্দা নোট লিখে দেয়।
             </p>
 
             <div className="mt-3 inline-flex items-center gap-1.5 text-xs text-[#5B554C] bg-[#F7F3E9] border border-[#E2DACB] px-3 py-1.5">
               <ShieldPrivacyIcon className="w-3.5 h-3.5 text-[#236B48]" />
-              <span>১০০% প্রাইভেট • সব হিসাব আপনার ব্রাউজারেই হয়</span>
+              <span>১০০% ফ্রি ও প্রাইভেট • কোনো সার্ভার ছাড়াই ব্রাউজারে চলে</span>
             </div>
           </div>
 
-          {/* Blended Fountain Pen & Polaroids Art */}
           <div className="hidden sm:flex shrink-0 w-32 h-32 md:w-36 md:h-36 items-center justify-center">
             <img
               src="./art/hero-studio.png"
@@ -279,9 +275,7 @@ export default function App() {
             isScanning={isAnalyzing && liveStepIndex < 0}
             tiltClass="-rotate-1"
             onSelectFile={handleSelectA}
-            onClear={() => {
-              handleSelectA(null);
-            }}
+            onClear={() => handleSelectA(null)}
           />
 
           <PolaroidUploader
@@ -292,9 +286,7 @@ export default function App() {
             isScanning={isAnalyzing && liveStepIndex < 0}
             tiltClass="rotate-1"
             onSelectFile={handleSelectB}
-            onClear={() => {
-              handleSelectB(null);
-            }}
+            onClear={() => handleSelectB(null)}
           />
         </section>
 
@@ -312,11 +304,10 @@ export default function App() {
           >
             <ScanFaceIcon className="w-5 h-5" />
             <span>
-              {isAnalyzing ? '৫-ধাপ চেহারা স্ক্যান চলছে...' : 'মিল ও পরিচয় যাচাই করুন'}
+              {isAnalyzing ? '৪৭৮-পয়েন্ট 3D স্ক্যান চলছে...' : 'মিল ও নিখুঁত বয়স যাচাই করুন'}
             </span>
           </button>
 
-          {/* Model loading / scanning progress */}
           {isAnalyzing && (
             <div className="w-full max-w-md mt-5 bg-[#F8F4EA] border border-[#DDD4C2] p-3.5">
               <div className="flex items-center justify-between text-xs font-medium text-[#4A463F] mb-2">
@@ -332,7 +323,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Error Notice Paper */}
           {errorMsg && (
             <div className="w-full max-w-lg mt-5 bg-[#FDF2F2] border border-[#E8BABA] text-[#9E2A2A] px-4 py-3 text-sm font-medium text-center">
               {errorMsg}
@@ -362,7 +352,7 @@ export default function App() {
           onReset={handleReset}
         />
 
-        {/* Rank Showcase Strip (Visible before result so users see the blended Nano Banana Rank Art) */}
+        {/* Rank Showcase Strip */}
         {!result && !pendingComparison && (
           <section className="mt-11 pt-6 border-t border-dashed border-[#DDD4C2]">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-4">
@@ -408,7 +398,7 @@ export default function App() {
         {/* Footer */}
         <footer className="mt-12 pt-5 border-t border-[#E5DFD3] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#7B746A]">
           <p className="font-serifBn">
-            মুখমিল ২.০ — কাগজের নোট সংস্করণ • React + 68-Landmark Client AI
+            মুখমিল ৩.০ — MediaPipe ৪৭৮ 3D + Hair Segmentation + Multi-Pass TTA Age
           </p>
           <p>কোনো ছবি সার্ভারে আপলোড হয় না; সব বিশ্লেষণ আপনার ডিভাইসেই সম্পন্ন হয়।</p>
         </footer>

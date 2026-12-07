@@ -83,7 +83,7 @@ export default function PolaroidUploader({
         </div>
 
         {/* Polaroid Bottom Handwritten Caption Area */}
-        <div className="mt-3.5 min-h-[70px] flex flex-col justify-between">
+        <div className="mt-3.5 min-h-[74px] flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span className="font-serifBn text-sm font-semibold text-[#22211E]">
               ছবি {toBnNumber(slotNumber)}
@@ -104,7 +104,7 @@ export default function PolaroidUploader({
             )}
           </div>
 
-          {/* Detected Age-Aware Identity, Age & Expression Chips */}
+          {/* Detected Age-Aware Identity, Calibrated Age Range & Expression Chips */}
           {analysis?.found ? (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <span
@@ -122,8 +122,11 @@ export default function PolaroidUploader({
                 {analysis.ageAwareLabel}
               </span>
 
-              <span className="px-2 py-0.5 text-xs bg-[#F5F1E6] text-[#4E4941] border border-[#E2DACB]">
-                ~{toBnNumber(analysis.age)} বছর
+              <span
+                title={`বয়স সীমা: ${toBnNumber(analysis.ageMin)}–${toBnNumber(analysis.ageMax)} বছর (${analysis.agePrecisionLabel})`}
+                className="px-2 py-0.5 text-xs font-semibold bg-[#F5F1E6] text-[#22211E] border border-[#DDD4C2]"
+              >
+                {toBnNumber(analysis.age)} বছর ({toBnNumber(analysis.ageMin)}–{toBnNumber(analysis.ageMax)})
               </span>
 
               <span className="px-2 py-0.5 text-xs bg-[#F5F1E6] text-[#4E4941] border border-[#E2DACB]">

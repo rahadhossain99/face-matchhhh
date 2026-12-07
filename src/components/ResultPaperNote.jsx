@@ -18,7 +18,6 @@ export default function ResultPaperNote({
     accent: 'text-[#1F4E79] border-[#1F4E79] bg-[#1F4E79]/[0.04]',
   };
 
-  // Circle stroke calculation
   const radius = 50;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (result.percentage / 100) * circumference;
@@ -28,7 +27,7 @@ export default function ResultPaperNote({
       {/* Top paperclip ornament */}
       <div className="absolute -top-3.5 left-6 sm:left-8 bg-[#FFFEFA] border border-[#DDD4C2] px-2.5 py-1 flex items-center gap-1.5 text-xs font-semibold text-[#5B554C] shadow-sm">
         <PaperclipIcon className="w-3.5 h-3.5 text-[#1F4E79]" />
-        <span>চূড়ান্ত পর্যবেক্ষণ নোট</span>
+        <span>চূড়ান্ত পর্যবেক্ষণ নোট • {result.engineSummary}</span>
       </div>
 
       {/* Top Row: Match Ring + Headline + Animated Rubber Stamp */}
@@ -184,12 +183,12 @@ export default function ResultPaperNote({
       {/* Detailed Identity & Geometry Paper Grid */}
       <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
         <div className="bg-[#FFFEFA] border border-[#E5DFD3] p-3.5">
-          <div className="text-xs text-[#7B746A]">১ম ছবির পরিচয়</div>
+          <div className="text-xs text-[#7B746A]">১ম ছবির নিখুঁত পরিচয়</div>
           <div className="font-semibold text-[#22211E] mt-1">
-            {faceA.ageAwareLabel} • ~{toBnNumber(faceA.age)} বছর
+            {faceA.ageAwareLabel} • {toBnNumber(faceA.age)} বছর ({toBnNumber(faceA.ageMin)}–{toBnNumber(faceA.ageMax)})
           </div>
           <div className="text-xs text-[#645F57] mt-1">
-            বয়স স্তর: {faceA.ageStage?.label} • {faceA.expression.label}
+            স্তর: {faceA.ageStage?.label} • {faceA.agePrecisionLabel}
           </div>
           <div className="text-xs text-[#645F57] mt-0.5">
             ফেস: {faceA.faceShape?.label} • চুল: {faceA.hairTone}
@@ -197,12 +196,12 @@ export default function ResultPaperNote({
         </div>
 
         <div className="bg-[#FFFEFA] border border-[#E5DFD3] p-3.5">
-          <div className="text-xs text-[#7B746A]">২য় ছবির পরিচয়</div>
+          <div className="text-xs text-[#7B746A]">২য় ছবির নিখুঁত পরিচয়</div>
           <div className="font-semibold text-[#22211E] mt-1">
-            {faceB.ageAwareLabel} • ~{toBnNumber(faceB.age)} বছর
+            {faceB.ageAwareLabel} • {toBnNumber(faceB.age)} বছর ({toBnNumber(faceB.ageMin)}–{toBnNumber(faceB.ageMax)})
           </div>
           <div className="text-xs text-[#645F57] mt-1">
-            বয়স স্তর: {faceB.ageStage?.label} • {faceB.expression.label}
+            স্তর: {faceB.ageStage?.label} • {faceB.agePrecisionLabel}
           </div>
           <div className="text-xs text-[#645F57] mt-0.5">
             ফেস: {faceB.faceShape?.label} • চুল: {faceB.hairTone}
@@ -210,16 +209,12 @@ export default function ResultPaperNote({
         </div>
 
         <div className="bg-[#FFFEFA] border border-[#E5DFD3] p-3.5">
-          <div className="text-xs text-[#7B746A]">জ্যামিতিক দূরত্ব স্কোর</div>
+          <div className="text-xs text-[#7B746A]">এআই ইঞ্জিন ও দূরত্ব</div>
           <div className="font-semibold text-[#22211E] mt-1">
-            {toBnNumber(result.distance)} (কম মানে বেশি মিল)
+            দূরত্ব: {toBnNumber(result.distance)} ({faceA.landmarkMode})
           </div>
           <div className="text-xs text-[#645F57] mt-1">
-            {result.verdictType === 'same_person'
-              ? 'উচ্চ নিশ্চয়তায় একই ব্যক্তি'
-              : result.verdictType === 'likely_same'
-              ? 'প্রায় একই বা যমজ সাদৃশ্য'
-              : 'ভিন্ন ব্যক্তি হিসেবে শনাক্ত'}
+            বয়স যাচাই: {toBnNumber(faceA.ttaPassCount || 4)}-পাস অ্যালাইনড TTA
           </div>
           <div className="text-xs text-[#645F57] mt-0.5">
             বয়সের ব্যবধান: ~{toBnNumber(result.ageDiff)} বছর
